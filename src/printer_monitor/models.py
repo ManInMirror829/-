@@ -21,3 +21,4 @@ class PrinterReading:
     brand: str
     model: str
     supplies: list[SupplyReading]
+    error_info: str = ""

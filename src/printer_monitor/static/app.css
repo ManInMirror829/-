@@ -144,6 +144,13 @@ button.secondary {
   background: var(--blue-weak);
 }
 
+.driver-link.disabled {
+  border-color: var(--line);
+  color: var(--muted);
+  background: #f6f8fb;
+  cursor: default;
+}
+
 .page {
   width: min(1480px, 100%);
   min-width: 0;
@@ -314,19 +321,45 @@ input[type="search"] {
   color: var(--blue);
 }
 
+.filter-stack {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.filter-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.filter-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+}
+
+#villageFilters,
+#floorFilters {
+  justify-content: flex-end;
+}
+
+#villageFilters .chip {
+  width: 96px;
+  min-width: 96px;
+}
+
 #floorFilters .chip {
-  width: 118px;
-  min-width: 118px;
+  width: 132px;
+  min-width: 132px;
   padding-left: 10px;
   padding-right: 10px;
 }
 
 #floorFilters .chip[data-floor=""] {
-  width: 118px;
-}
-
-#floorFilters {
-  justify-content: flex-end;
+  width: 132px;
 }
 
 .chip span {

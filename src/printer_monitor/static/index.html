@@ -56,7 +56,7 @@
           <p id="addHint">输入打印机 IP 后添加到管理列表，并立即采集这一台。</p>
         </div>
         <form class="add-form" id="addPrinterForm">
-          <input id="addIpInput" type="text" placeholder="例如 10.90.9.219" inputmode="decimal">
+          <input id="addIpInput" type="text" placeholder="例如 10.90.9.219 / 10.100.10.20" inputmode="decimal">
           <button type="submit">添加打印机</button>
         </form>
       </div>
@@ -65,18 +65,22 @@
     <section class="panel floor-panel">
       <div class="panel-head compact">
         <div>
-          <h2>楼层筛选</h2>
-          <p id="floorHint">选择具体楼层后，顶部“扫描当前楼层”会遍历该楼层网段。</p>
+          <h2>区域与楼层</h2>
+          <p id="floorHint">先选择工作区域，再选择楼层；顶部“扫描当前楼层”只扫描具体楼层。</p>
         </div>
-        <div class="filters" id="floorFilters" role="group" aria-label="楼层筛选">
-          <button class="chip active" type="button" data-floor="">全部楼层</button>
-          <button class="chip" type="button" data-floor="8">8 楼 <span>10.90.8.*</span></button>
-          <button class="chip" type="button" data-floor="9">9 楼 <span>10.90.9.*</span></button>
-          <button class="chip" type="button" data-floor="10">10 楼 <span>10.90.10.*</span></button>
-          <button class="chip" type="button" data-floor="11">11 楼 <span>10.90.11.*</span></button>
-          <button class="chip" type="button" data-floor="12">12 楼 <span>10.90.12.*</span></button>
-          <button class="chip" type="button" data-floor="15">15 楼 <span>10.90.15.*</span></button>
-          <button class="chip" type="button" data-floor="16">16 楼 <span>10.90.16.*</span></button>
+        <div class="filter-stack">
+          <div class="filter-row">
+            <span class="filter-label">工作区域</span>
+            <div class="filters" id="villageFilters" role="group" aria-label="工作区域筛选">
+              <button class="chip active" type="button" data-village="">全部区域</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <span class="filter-label">楼层</span>
+            <div class="filters" id="floorFilters" role="group" aria-label="楼层筛选">
+              <button class="chip active" type="button" data-floor="">全部楼层</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>

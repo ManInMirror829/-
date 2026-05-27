@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
+import tempfile
 import threading
 import time
 import traceback
 import urllib.parse
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -16,6 +19,24 @@ from .storage import Storage, now_iso
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+DRIVER_SHARE_DIR = Path(r"\\10.90.9.186\打印机驱动")
+DRIVER_PACKAGE_NAMES = {
+    "TOSHIBA e-STUDIO5015AC",
+    "DCP-7180DN.EXE",
+    "FUJI XEROX DocuCentre SC2022.exe",
+    "FUJIFILM Apeos C2450 S.exe",
+    "HL-2560DN.EXE",
+    "KONICA MINOLTA 205i",
+    "HP Color Laser MFP 179fnw.exe",
+    "HP Color LaserJet M254dw.exe",
+    "HP Color LaserJet MFP M180n.exe",
+    "HP Color LaserJet Pro MFP M479fdw.exe",
+    "HP LaserJet Pro 4004dn.exe",
+    "HP LaserJet Pro M305dn.exe",
+    "HP LaserJet Pro M404dn.exe",
+    "MFC-J3940DW.EXE",
+}
+DRIVER_PACKAGE_LOOKUP = {name.lower(): name for name in DRIVER_PACKAGE_NAMES}
 
 
 class CollectorState:
@@ -67,7 +88,8 @@ class MonitorApp:
         try:
             collector = PrinterCollector(self.config, self.storage)
             scan_ips = floor_ips(self.config, floor)
-            self.collector_state.result = collector.collect_ips(scan_ips, scope=f"{floor} 楼扫描")
+            label = next((item["label"] for item in floor_options(self.config) if item["floor"] == floor), floor)
+            self.collector_state.result = collector.collect_ips(scan_ips, scope=f"{label} 扫描")
         except Exception:  # noqa: BLE001
             self.collector_state.error = traceback.format_exc()
         finally:
@@ -122,6 +144,10 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/assets/app.js":
             self._file_response(STATIC_DIR / "app.js", "application/javascript; charset=utf-8")
+            return
+        if path.startswith("/drivers/"):
+            requested = urllib.parse.unquote(path.removeprefix("/drivers/"))
+            self._driver_response(requested)
             return
         if path == "/api/printers":
             self._json_response(
@@ -212,3 +238,61 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def _driver_response(self, requested: str) -> None:
+        requested = requested.strip().replace("\\", "/")
+        if not requested or "/" in requested or requested in {".", ".."}:
+            self.send_error(400, "Invalid driver package")
+            return
+
+        package_name = DRIVER_PACKAGE_LOOKUP.get(requested.lower())
+        if not package_name:
+            self.send_error(404, "Driver package not configured")
+            return
+
+        package_path = DRIVER_SHARE_DIR / package_name
+        if not package_path.exists():
+            self.send_error(404, f"Driver package not found: {package_name}")
+            return
+
+        if package_path.is_dir():
+            zip_path = self._zip_driver_dir(package_path)
+            self._stream_download(zip_path, f"{package_name}.zip", "application/zip", cleanup=True)
+            return
+
+        self._stream_download(package_path, package_name, "application/octet-stream")
+
+    def _zip_driver_dir(self, source_dir: Path) -> Path:
+        fd, zip_name = tempfile.mkstemp(prefix="printer-driver-", suffix=".zip")
+        os.close(fd)
+        zip_path = Path(zip_name)
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for child in source_dir.rglob("*"):
+                if child.is_file():
+                    archive.write(child, Path(source_dir.name) / child.relative_to(source_dir))
+        return zip_path
+
+    def _stream_download(self, path: Path, download_name: str, content_type: str, cleanup: bool = False) -> None:
+        encoded_name = urllib.parse.quote(download_name)
+        fallback_name = download_name.encode("ascii", "ignore").decode("ascii") or "driver"
+        fallback_name = fallback_name.replace('"', "")
+        try:
+            size = path.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Disposition", f'attachment; filename="{fallback_name}"; filename*=UTF-8\'\'{encoded_name}')
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with path.open("rb") as file:
+                while True:
+                    chunk = file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        finally:
+            if cleanup:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass

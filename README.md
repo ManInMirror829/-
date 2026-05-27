@@ -3,6 +3,7 @@
 这是一个标准 Python 项目，用于在公司局域网内监控以太网打印机的墨盒/硒鼓余量。
 
 当前版本优先使用 SNMP Printer-MIB 读取耗材信息，不依赖第三方 Python 包。
+系统也会尽量读取标准 SNMP 打印机状态和告警信息，例如卡纸、缺纸、门打开、离线、耗材异常等；不同品牌支持程度不同，读不到时页面会显示 `-`。
 
 ## 项目结构
 
@@ -20,6 +21,7 @@
 │     ├─ __main__.py
 │     ├─ collector.py
 │     ├─ config.py
+│     ├─ daily_log.py
 │     ├─ discovery.py
 │     ├─ mibs.py
 │     ├─ models.py
@@ -57,13 +59,16 @@
 
 ```json
 "floors": {
-  "8": "10.90.8.0/24",
-  "9": "10.90.9.0/24",
-  "10": "10.90.10.0/24"
+  "west-8": "10.90.8.0/24",
+  "west-9": "10.90.9.0/24",
+  "west-10": "10.90.10.0/24",
+  "east-10": "10.100.10.0/24",
+  "east-11": "10.100.11.0/24",
+  "center-12-15": "10.80.12.0/24"
 }
 ```
 
-页面上可以选择“全部楼层”“8 楼”“9 楼”“10 楼”。选择某一楼层后点击“立即采集”，只会扫描该楼层的 `10.90.x.1` 到 `10.90.x.254`。
+页面上可以选择“全部区域”“西村”“东村”“大家中心”，再选择对应楼层。大家中心的 `10.80.12/13/14/15/17.*` 会分别显示为 `15/16/17/19/21 楼`。选择某一楼层后点击“扫描当前楼层”，只会扫描该范围对应网段。
 
 4. 日常使用可以双击 `后台启动-打印机监控.vbs`。
 5. 浏览器访问：
@@ -88,6 +93,53 @@ $env:PYTHONPATH="src"
 python -m printer_monitor --collect-once
 ```
 
+立即写入一次耗材日志：
+
+```powershell
+$env:PYTHONPATH="src"
+python -m printer_monitor --write-log-once
+```
+
+## 每日耗材日志
+
+系统会每天自动记录两次耗材日志：上午 `09:00`、晚上 `18:00`。
+
+日志保存在：
+
+```text
+data/consumable_logs
+```
+
+文件名示例：
+
+```text
+耗材日志-2026-05-27.csv
+```
+
+日志记录字段：
+
+- 记录时间
+- IP
+- 型号
+- 耗材名称
+- 余量
+- 状态
+
+日志只记录墨粉/墨盒等耗材，不记录硒鼓、感光鼓、鼓组件。
+
+配置项在 `configs/config.json` 中：
+
+```json
+"consumable_log": {
+  "enabled": true,
+  "times": [
+    "09:00",
+    "18:00"
+  ],
+  "path": "data/consumable_logs"
+}
+```
+
 ## 关键配置
 
 - `server.host`：默认 `127.0.0.1`，只允许本机访问。
@@ -99,6 +151,9 @@ python -m printer_monitor --collect-once
 - `collection.scan_workers`：并发扫描数量，默认 32。
 - `printers.floors`：楼层和网段对应关系。
 - `printers.auto_discover_local_networks`：是否额外自动扫描本机所在网段，默认关闭。
+- `consumable_log.enabled`：是否开启每日耗材日志。
+- `consumable_log.times`：每天写入日志的时间点。
+- `consumable_log.path`：耗材日志保存目录。
 
 如果要让局域网其他电脑访问，把 `server.host` 改成：
 

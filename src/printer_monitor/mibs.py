@@ -1,6 +1,14 @@
 OID_SYS_DESCR = (1, 3, 6, 1, 2, 1, 1, 1, 0)
 OID_SYS_NAME = (1, 3, 6, 1, 2, 1, 1, 5, 0)
 
+OID_HR_DEVICE_STATUS = (1, 3, 6, 1, 2, 1, 25, 3, 2, 1, 5)
+OID_HR_PRINTER_STATUS = (1, 3, 6, 1, 2, 1, 25, 3, 5, 1, 1)
+OID_HR_PRINTER_DETECTED_ERROR_STATE = (1, 3, 6, 1, 2, 1, 25, 3, 5, 1, 2)
+
 OID_SUPPLY_DESC = (1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 6)
 OID_SUPPLY_MAX = (1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 8)
 OID_SUPPLY_LEVEL = (1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 9)
+
+OID_PRT_ALERT_SEVERITY = (1, 3, 6, 1, 2, 1, 43, 18, 1, 1, 2)
+OID_PRT_ALERT_CODE = (1, 3, 6, 1, 2, 1, 43, 18, 1, 1, 7)
+OID_PRT_ALERT_DESCRIPTION = (1, 3, 6, 1, 2, 1, 43, 18, 1, 1, 8)

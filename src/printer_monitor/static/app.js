@@ -1,6 +1,8 @@
 const state = {
   printers: [],
   lastCollect: {},
+  floors: [],
+  village: "",
   filter: "all",
   floor: "",
   query: ""
@@ -8,6 +10,22 @@ const state = {
 
 const noteTimers = new Map();
 const statusText = { ok: "正常", warning: "偏低", critical: "严重", unknown: "未知" };
+const driverPackages = [
+  { pattern: /toshiba|东芝|e-?studio\s*5015ac/i, file: "TOSHIBA e-STUDIO5015AC" },
+  { pattern: /dcp\s*-?\s*7180dn/i, file: "DCP-7180DN.EXE" },
+  { pattern: /docucentre\s*sc2022|sc2022/i, file: "FUJI XEROX DocuCentre SC2022.exe" },
+  { pattern: /apeos\s*c2450\s*s|c2450\s*s/i, file: "FUJIFILM Apeos C2450 S.exe" },
+  { pattern: /hl\s*-?\s*2560dn/i, file: "HL-2560DN.EXE" },
+  { pattern: /konica\s*minolta\s*205i|bizhub\s*205i|\b205i\b/i, file: "KONICA MINOLTA 205i" },
+  { pattern: /color\s*laser\s*mfp\s*179fnw|179fnw|179|117[ax]|118[ax]|w207[0-3][ax]/i, file: "HP Color Laser MFP 179fnw.exe" },
+  { pattern: /color\s*laserjet\s*m254dw|m254dw|cf50[0-3][ax]/i, file: "HP Color LaserJet M254dw.exe" },
+  { pattern: /color\s*laserjet\s*mfp\s*m180n|m180n|cf51[0-3][ax]/i, file: "HP Color LaserJet MFP M180n.exe" },
+  { pattern: /color\s*laserjet\s*pro\s*mfp\s*m479fdw|m479fdw|m479|414[ax]|415[ax]|w202[0-3][ax]/i, file: "HP Color LaserJet Pro MFP M479fdw.exe" },
+  { pattern: /laserjet\s*pro\s*4004dn|4004dn|w1510[ax]|151a/i, file: "HP LaserJet Pro 4004dn.exe" },
+  { pattern: /laserjet\s*pro\s*m305dn|m305dn|cf259[ax]|59a/i, file: "HP LaserJet Pro M305dn.exe" },
+  { pattern: /laserjet\s*pro\s*m404dn|m404dn|cf276[ax]|cf258[ax]|76a|58a/i, file: "HP LaserJet Pro M404dn.exe" },
+  { pattern: /mfc\s*-?\s*j3940dw/i, file: "MFC-J3940DW.EXE" }
+];
 const modelNoisePatterns = [
   /\s*(?:Please configure the password|请配置密码|請配置密碼)\s*[>＞]+.*$/i,
   /\s*(?:Login|登录|登入)\s*$/i
@@ -30,8 +48,60 @@ function pctText(value) {
 }
 
 function printerFloor(printer) {
+  const ip = String(printer.ip || "");
+  const matched = state.floors.find(floor => ipInCidr(ip, floor.network));
+  if (matched) return matched.floor;
+
   const parts = String(printer.ip || "").split(".");
-  return parts.length >= 3 && parts[0] === "10" && parts[1] === "90" ? parts[2] : "";
+  if (parts.length >= 3 && parts[0] === "10" && parts[1] === "90") return `west-${parts[2]}`;
+  if (parts.length >= 3 && parts[0] === "10" && parts[1] === "100") return `east-${parts[2]}`;
+  if (parts.length >= 3 && parts[0] === "10" && parts[1] === "80") {
+    const displayLevel = { "12": "15", "13": "16", "14": "17", "15": "19", "17": "21" }[parts[2]] || parts[2];
+    return `center-${parts[2]}-${displayLevel}`;
+  }
+  return "";
+}
+
+function ipInCidr(ip, cidr) {
+  const [network, bitsText = "32"] = String(cidr || "").split("/");
+  const ipNum = ipToNumber(ip);
+  const networkNum = ipToNumber(network);
+  const bits = Number(bitsText);
+  if (ipNum === null || networkNum === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return (ipNum & mask) === (networkNum & mask);
+}
+
+function ipToNumber(ip) {
+  const parts = String(ip || "").split(".").map(Number);
+  if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+  return parts.reduce((sum, part) => ((sum << 8) + part) >>> 0, 0);
+}
+
+function floorLabel(floorKey) {
+  const matched = state.floors.find(floor => floor.floor === floorKey);
+  return matched ? matched.label : floorKey;
+}
+
+function floorNetworkText(floorKey) {
+  const matched = state.floors.find(floor => floor.floor === floorKey);
+  return matched ? matched.network.replace(".0/24", ".*") : "";
+}
+
+function printerVillage(printer) {
+  const key = printerFloor(printer);
+  const matched = state.floors.find(floor => floor.floor === key);
+  return matched ? matched.village : "";
+}
+
+function villageOptions() {
+  return [...new Set(state.floors.map(floor => floor.village).filter(Boolean))];
+}
+
+function selectedScopeLabel() {
+  if (state.floor) return floorLabel(state.floor);
+  if (state.village) return state.village;
+  return "全部区域";
 }
 
 function cleanText(text) {
@@ -67,40 +137,20 @@ function isGenericModel(model) {
   return !lower || lower.includes("ethernet multi-environment") || (lower.includes("nc-") && lower.includes("firmware"));
 }
 
-function driverSupportUrl(printer) {
-  const brand = cleanText(printer.brand).toLowerCase();
-  const model = likelyModel(printer);
-  const query = encodeURIComponent(model || cleanText(`${printer.brand || ""} printer`));
+function driverPackage(printer) {
+  const text = cleanText([
+    printer.brand,
+    printer.model,
+    printer.description,
+    printer.hostname,
+    printer.note,
+    ...(printer.supplies || []).map(s => s.name)
+  ].join(" "));
+  return driverPackages.find(item => item.pattern.test(text)) || null;
+}
 
-  if (brand.includes("brother")) {
-    return "https://support.brother.com/g/b/productsearch.aspx?c=cn&lang=zh&content=dl";
-  }
-  if (brand === "hp" || brand.includes("hewlett")) {
-    return "https://support.hp.com/cn-zh/drivers";
-  }
-  if (brand.includes("canon")) {
-    return "https://www.canon.com.cn/support/";
-  }
-  if (brand.includes("epson")) {
-    return "https://www.epson.com.cn/services/supportproduct.html";
-  }
-  if (brand.includes("ricoh")) {
-    return "https://www.ricoh.com.cn/support/";
-  }
-  if (brand.includes("kyocera")) {
-    return "https://www.kyoceradocumentsolutions.com.cn/support/";
-  }
-  if (brand.includes("pantum") || brand.includes("奔图")) {
-    return "https://www.pantum.cn/support/download/";
-  }
-  if (brand.includes("toshiba") || brand.includes("东芝") || model.toLowerCase().includes("e-studio")) {
-    if (/e-STUDIO\s*5015AC/i.test(model)) {
-      return "https://www.toshibatec.co.jp/support/download/es2515AC-5015AC/";
-    }
-    const toshibaQuery = encodeURIComponent(model || "e-STUDIO");
-    return `https://www.toshibatec.eu/support/drivers/SearchDriver?searchString=${toshibaQuery}`;
-  }
-  return `https://cn.bing.com/search?q=${query}%20%E5%AE%98%E7%BD%91%20%E9%A9%B1%E5%8A%A8%E4%B8%8B%E8%BD%BD`;
+function driverDownloadUrl(fileName) {
+  return `/drivers/${encodeURIComponent(fileName)}`;
 }
 
 function isInkOrTonerSupply(supply) {
@@ -112,15 +162,15 @@ function isInkOrTonerSupply(supply) {
 }
 
 function displayStatus(supply) {
-  if (isHpUnknownZeroLevel(supply)) return "unknown";
+  if (isHpCriticalZeroLevel(supply)) return "critical";
   return supply.status || "unknown";
 }
 
 function displayPercentage(supply) {
-  return isHpUnknownZeroLevel(supply) ? null : supply.percentage;
+  return isHpCriticalZeroLevel(supply) ? 0 : supply.percentage;
 }
 
-function isHpUnknownZeroLevel(supply) {
+function isHpCriticalZeroLevel(supply) {
   return isInkOrTonerSupply(supply)
     && Number(supply.percentage) === 0
     && Number(supply.capacity) === 100
@@ -155,6 +205,7 @@ function visiblePrinters() {
   return [...state.printers]
     .filter(printer => {
       if (printer.status !== "online") return false;
+      if (state.village && printerVillage(printer) !== state.village) return false;
       if (state.floor && printerFloor(printer) !== state.floor) return false;
       if (state.filter === "low" && !hasLowSupply(printer)) return false;
       if (state.filter === "unknown" && !hasUnknownSupply(printer)) return false;
@@ -202,7 +253,7 @@ function renderSummary() {
 
   const result = last.result || {};
   const scanned = result.total ?? printers.length;
-  document.getElementById("scanScope").textContent = state.floor ? `${state.floor} 楼` : "全部楼层";
+  document.getElementById("scanScope").textContent = selectedScopeLabel();
   document.getElementById("scanMeta").textContent = last.running
     ? "正在采集，请稍候..."
     : `当前显示 ${printers.length} 台；本次处理 ${scanned} 个地址，成功 ${result.ok ?? printers.length}，失败 ${result.failed ?? 0}`;
@@ -230,12 +281,14 @@ function renderList() {
 function renderDevice(printer) {
   const model = displayModel(printer);
   const floor = printerFloor(printer);
-  const driverUrl = driverSupportUrl(printer);
+  const label = floor ? floorLabel(floor) : "";
+  const driver = driverPackage(printer);
+  const driverUrl = driver ? driverDownloadUrl(driver.file) : "";
   return `<article class="device">
     <div class="device-main">
       <div class="device-title">
         <span class="status online">在线</span>
-        ${floor ? `<span class="status neutral">${floor} 楼</span>` : ""}
+        ${label ? `<span class="status neutral">${escapeHtml(label)}</span>` : ""}
         ${hasLowSupply(printer) ? `<span class="status offline">低余量</span>` : ""}
         ${hasUnknownSupply(printer) ? `<span class="status neutral">未知</span>` : ""}
       </div>
@@ -260,7 +313,9 @@ function renderDevice(printer) {
         <div class="meta-label">错误信息</div>
         <div class="error-text">${escapeHtml(printer.last_error || "-")}</div>
       </div>
-      <a class="driver-link" href="${escapeHtml(driverUrl)}" target="_blank" rel="noopener noreferrer">安装驱动</a>
+      ${driver
+        ? `<a class="driver-link" href="${escapeHtml(driverUrl)}">下载驱动</a>`
+        : `<span class="driver-link disabled">未匹配驱动</span>`}
     </div>
   </article>`;
 }
@@ -335,6 +390,36 @@ async function load() {
   render(await res.json());
 }
 
+async function loadConfig() {
+  const res = await fetch("/api/config");
+  const data = await res.json();
+  state.floors = data.floors || [];
+  renderFloorFilters();
+}
+
+function renderFloorFilters() {
+  const villageContainer = document.getElementById("villageFilters");
+  villageContainer.innerHTML = [
+    `<button class="chip active" type="button" data-village="">全部区域</button>`,
+    ...villageOptions().map(village => `<button class="chip" type="button" data-village="${escapeHtml(village)}">${escapeHtml(village)}</button>`)
+  ].join("");
+  bindVillageFilters();
+  renderLevelFilters();
+}
+
+function renderLevelFilters() {
+  const container = document.getElementById("floorFilters");
+  const floors = state.village ? state.floors.filter(floor => floor.village === state.village) : state.floors;
+  container.innerHTML = [
+    `<button class="chip active" type="button" data-floor="">全部楼层</button>`,
+    ...floors.map(floor => {
+      const network = String(floor.network || "").replace(".0/24", ".*");
+      return `<button class="chip" type="button" data-floor="${escapeHtml(floor.floor)}">${escapeHtml(floor.level)} 楼 <span>${escapeHtml(network)}</span></button>`;
+    })
+  ].join("");
+  bindFloorFilters();
+}
+
 async function collect() {
   const btn = document.getElementById("collectBtn");
   btn.disabled = true;
@@ -346,11 +431,13 @@ async function scanCurrentFloor() {
   const btn = document.getElementById("scanFloorBtn");
   const hint = document.getElementById("floorHint");
   if (!state.floor) {
-    hint.textContent = "请先选择一个具体楼层，再扫描该楼层。";
+    hint.textContent = state.village
+      ? `当前已选择${state.village}，请再选择一个具体楼层后扫描。`
+      : "请先选择工作区域和具体楼层，再扫描该楼层。";
     return;
   }
   btn.disabled = true;
-  hint.textContent = `正在扫描 ${state.floor} 楼 10.90.${state.floor}.*，请稍候...`;
+  hint.textContent = `正在扫描 ${floorLabel(state.floor)} ${floorNetworkText(state.floor)}，请稍候...`;
   await fetch(`/api/scan-floor?floor=${encodeURIComponent(state.floor)}`, { method: "POST" });
   pollCollect(btn);
 }
@@ -366,8 +453,8 @@ function pollCollect(btn) {
       clearInterval(timer);
       btn.disabled = false;
       document.getElementById("floorHint").textContent = state.floor
-        ? `当前筛选：${state.floor} 楼。扫描当前楼层可继续发现新打印机。`
-        : "当前筛选：全部楼层。请先选择具体楼层后再扫描。";
+        ? `当前筛选：${floorLabel(state.floor)}。扫描当前楼层可继续发现新打印机。`
+        : `当前筛选：${selectedScopeLabel()}。请先选择具体楼层后再扫描。`;
     }
   }, 1500);
 }
@@ -381,17 +468,35 @@ document.getElementById("searchInput").addEventListener("input", event => {
   renderList();
 });
 
-document.querySelectorAll("[data-floor]").forEach(button => {
-  button.addEventListener("click", () => {
-    document.querySelectorAll("[data-floor]").forEach(item => item.classList.remove("active"));
-    button.classList.add("active");
-    state.floor = button.dataset.floor || "";
-    document.getElementById("floorHint").textContent = state.floor
-      ? `当前筛选：${state.floor} 楼。点击顶部“扫描当前楼层”会遍历 10.90.${state.floor}.*。`
-      : "当前筛选：全部楼层。请选择具体楼层后再扫描。";
-    renderList();
+function bindVillageFilters() {
+  document.querySelectorAll("[data-village]").forEach(button => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll("[data-village]").forEach(item => item.classList.remove("active"));
+      button.classList.add("active");
+      state.village = button.dataset.village || "";
+      state.floor = "";
+      renderLevelFilters();
+      document.getElementById("floorHint").textContent = state.village
+        ? `当前筛选：${state.village}。请选择楼层后可扫描该楼层。`
+        : "当前筛选：全部区域。请选择工作区域和楼层后再扫描。";
+      renderList();
+    });
   });
-});
+}
+
+function bindFloorFilters() {
+  document.querySelectorAll("[data-floor]").forEach(button => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll("[data-floor]").forEach(item => item.classList.remove("active"));
+      button.classList.add("active");
+      state.floor = button.dataset.floor || "";
+      document.getElementById("floorHint").textContent = state.floor
+        ? `当前筛选：${floorLabel(state.floor)}。点击顶部“扫描当前楼层”会遍历 ${floorNetworkText(state.floor)}。`
+        : `当前筛选：${selectedScopeLabel()}。请选择具体楼层后再扫描。`;
+      renderList();
+    });
+  });
+}
 
 document.querySelectorAll("[data-filter]").forEach(button => {
   button.addEventListener("click", () => {
@@ -402,5 +507,5 @@ document.querySelectorAll("[data-filter]").forEach(button => {
   });
 });
 
-load();
+loadConfig().then(load);
 setInterval(load, 30000);

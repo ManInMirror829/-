@@ -83,7 +83,7 @@ class Storage:
             conn.execute(
                 """
                 INSERT INTO printers(ip, hostname, description, brand, model, managed, status, last_seen_at, last_error, updated_at)
-                VALUES(?, ?, ?, ?, ?, 1, 'online', ?, NULL, ?)
+                VALUES(?, ?, ?, ?, ?, 1, 'online', ?, ?, ?)
                 ON CONFLICT(ip) DO UPDATE SET
                     hostname=excluded.hostname,
                     description=excluded.description,
@@ -92,7 +92,7 @@ class Storage:
                     managed=1,
                     status='online',
                     last_seen_at=excluded.last_seen_at,
-                    last_error=NULL,
+                    last_error=excluded.last_error,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -102,6 +102,7 @@ class Storage:
                     reading.brand,
                     reading.model,
                     collected_at,
+                    reading.error_info[:500] or None,
                     timestamp,
                 ),
             )

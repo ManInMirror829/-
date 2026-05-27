@@ -45,9 +45,41 @@ def floor_ips(config: dict[str, Any], floor: str) -> list[str]:
 def floor_options(config: dict[str, Any]) -> list[dict[str, Any]]:
     floors = config.get("printers", {}).get("floors", {})
     options = []
-    for floor, network in floors.items():
-        options.append({"floor": str(floor), "label": f"{floor} 楼", "network": str(network)})
-    return sorted(options, key=lambda item: int(item["floor"]) if item["floor"].isdigit() else item["floor"])
+    for key, network in floors.items():
+        village, floor = floor_parts(str(key), str(network))
+        options.append(
+            {
+                "floor": str(key),
+                "village": village,
+                "level": floor,
+                "label": f"{village} {floor} 楼" if village else f"{floor} 楼",
+                "network": str(network),
+            }
+        )
+    return sorted(options, key=lambda item: floor_sort_key(str(item["floor"]), str(item["network"])))
+
+
+def floor_parts(key: str, network: str) -> tuple[str, str]:
+    if "-" in key:
+        parts = key.split("-")
+        village_key = parts[0]
+        floor = parts[-1]
+        village = {"west": "西村", "east": "东村", "center": "大家中心"}.get(village_key, village_key)
+        return village, floor
+
+    prefix = ".".join(network.split(".")[:2])
+    village = {"10.90": "西村", "10.100": "东村", "10.80": "大家中心"}.get(prefix, "")
+    return village, key
+
+
+def floor_sort_key(key: str, network: str) -> tuple[int, int, str]:
+    village, floor = floor_parts(key, network)
+    village_order = {"西村": 0, "东村": 1, "大家中心": 2}.get(village, 9)
+    try:
+        floor_value = int(floor)
+    except ValueError:
+        floor_value = 999
+    return village_order, floor_value, key
 
 
 def expand_network(raw_network: str, limit: int) -> list[str]:

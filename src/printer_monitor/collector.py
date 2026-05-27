@@ -6,7 +6,19 @@ from typing import Any
 
 from .http_fallback import LAST_HTTP_FALLBACK_ERROR, apply_http_fallback, fetch_printer_model_name
 from .levels import level_status
-from .mibs import OID_SUPPLY_DESC, OID_SUPPLY_LEVEL, OID_SUPPLY_MAX, OID_SYS_DESCR, OID_SYS_NAME
+from .mibs import (
+    OID_HR_DEVICE_STATUS,
+    OID_HR_PRINTER_DETECTED_ERROR_STATE,
+    OID_HR_PRINTER_STATUS,
+    OID_PRT_ALERT_CODE,
+    OID_PRT_ALERT_DESCRIPTION,
+    OID_PRT_ALERT_SEVERITY,
+    OID_SUPPLY_DESC,
+    OID_SUPPLY_LEVEL,
+    OID_SUPPLY_MAX,
+    OID_SYS_DESCR,
+    OID_SYS_NAME,
+)
 from .models import PrinterReading, SupplyReading
 from .snmp import SnmpClient
 from .storage import Storage, now_iso
@@ -49,8 +61,9 @@ class PrinterCollector:
             reading = self._read_printer(ip)
             self.storage.save_success(reading, collected_at)
             fallback_error = LAST_HTTP_FALLBACK_ERROR.get(ip)
-            if fallback_error:
-                self.storage.save_warning(ip, fallback_error)
+            warnings = [item for item in (reading.error_info, fallback_error) if item]
+            if warnings:
+                self.storage.save_warning(ip, "；".join(warnings))
             return {"ip": ip, "ok": True, "supplies": len(reading.supplies)}
         except Exception as exc:  # noqa: BLE001 - 一台打印机失败不能影响其他设备
             self.storage.save_failure(ip, str(exc))
@@ -83,6 +96,7 @@ class PrinterCollector:
         descs = client.walk(OID_SUPPLY_DESC)
         capacities = client.walk(OID_SUPPLY_MAX)
         levels = client.walk(OID_SUPPLY_LEVEL)
+        error_info = read_printer_errors(client)
 
         supplies = build_supply_readings(descs, capacities, levels, self.config)
         supplies = apply_http_fallback(ip, brand, supplies, self.config)
@@ -93,6 +107,7 @@ class PrinterCollector:
             brand=brand,
             model=model,
             supplies=supplies,
+            error_info=error_info,
         )
 
 
@@ -131,6 +146,162 @@ def build_supply_readings(
         )
 
     return readings
+
+
+def read_printer_errors(client: SnmpClient) -> str:
+    messages: list[str] = []
+    messages.extend(read_host_resource_errors(client))
+    messages.extend(read_printer_alerts(client))
+    return "；".join(unique_messages(messages))[:500]
+
+
+def read_host_resource_errors(client: SnmpClient) -> list[str]:
+    messages: list[str] = []
+    try:
+        statuses = client.walk(OID_HR_DEVICE_STATUS, max_rows=32)
+        printer_statuses = client.walk(OID_HR_PRINTER_STATUS, max_rows=32)
+        error_states = client.walk(OID_HR_PRINTER_DETECTED_ERROR_STATE, max_rows=32)
+    except Exception:  # noqa: BLE001 - 状态读取失败不能影响耗材采集
+        return messages
+
+    for status in statuses.values():
+        text = hr_device_status_text(as_int(status))
+        if text:
+            messages.append(text)
+
+    for status in printer_statuses.values():
+        text = hr_printer_status_text(as_int(status))
+        if text:
+            messages.append(text)
+
+    for state in error_states.values():
+        messages.extend(hr_detected_error_state_text(state))
+
+    return messages
+
+
+def read_printer_alerts(client: SnmpClient) -> list[str]:
+    try:
+        severities = client.walk(OID_PRT_ALERT_SEVERITY, max_rows=64)
+        codes = client.walk(OID_PRT_ALERT_CODE, max_rows=64)
+        descriptions = client.walk(OID_PRT_ALERT_DESCRIPTION, max_rows=64)
+    except Exception:  # noqa: BLE001
+        return []
+
+    messages: list[str] = []
+    suffixes = sorted(
+        {oid_suffix(oid, OID_PRT_ALERT_SEVERITY) for oid in severities}
+        | {oid_suffix(oid, OID_PRT_ALERT_CODE) for oid in codes}
+        | {oid_suffix(oid, OID_PRT_ALERT_DESCRIPTION) for oid in descriptions}
+    )
+    for suffix in suffixes:
+        suffix_tuple = tuple(int(x) for x in suffix.split(".") if x)
+        severity = as_int(severities.get(tuple(OID_PRT_ALERT_SEVERITY) + suffix_tuple))
+        code = as_int(codes.get(tuple(OID_PRT_ALERT_CODE) + suffix_tuple))
+        description = str(descriptions.get(tuple(OID_PRT_ALERT_DESCRIPTION) + suffix_tuple) or "").strip()
+        if severity not in (3, 4) and not description:
+            continue
+        label = prt_alert_code_text(code)
+        if description and description not in label:
+            label = f"{label}：{description}" if label else description
+        if label:
+            messages.append(label)
+    return messages
+
+
+def unique_messages(messages: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for message in messages:
+        value = str(message).strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return result
+
+
+def hr_device_status_text(value: int | None) -> str:
+    return {
+        3: "",
+        4: "设备警告",
+        5: "设备测试中",
+        6: "设备不可用",
+        7: "设备关闭",
+    }.get(value, "")
+
+
+def hr_printer_status_text(value: int | None) -> str:
+    return {
+        1: "",
+        2: "",
+        3: "",
+        4: "打印机预热中",
+        5: "打印机停止打印",
+    }.get(value, "")
+
+
+def hr_detected_error_state_text(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, bytes):
+        raw = value
+    else:
+        text = str(value)
+        try:
+            raw = bytes.fromhex(text)
+        except ValueError:
+            raw = bytes(ord(ch) & 0xFF for ch in text)
+
+    labels = [
+        "缺纸",
+        "无墨粉",
+        "门打开",
+        "卡纸",
+        "离线",
+        "需要维护",
+        "输出托盘满",
+        "输入托盘缺失",
+        "输出托盘缺失",
+        "打印机标记器异常",
+    ]
+    found: list[str] = []
+    for index, label in enumerate(labels):
+        byte_index = index // 8
+        bit_index = 7 - (index % 8)
+        if byte_index < len(raw) and raw[byte_index] & (1 << bit_index):
+            found.append(label)
+    return found
+
+
+def prt_alert_code_text(value: int | None) -> str:
+    return {
+        3: "门打开",
+        4: "门关闭",
+        5: "加纸",
+        6: "更换输入托盘",
+        8: "纸张卡纸",
+        9: "输入托盘缺失",
+        10: "输出托盘满",
+        11: "输出托盘缺失",
+        12: "标记器耗材缺失",
+        13: "标记器耗材低",
+        14: "标记器耗材空",
+        15: "标记器废粉盒满",
+        16: "标记器废粉盒缺失",
+        17: "感光鼓异常",
+        18: "定影器异常",
+        19: "输入错误",
+        20: "输出错误",
+        21: "标记器错误",
+        22: "介质路径错误",
+        23: "介质路径故障",
+        24: "解释器内存增加",
+        25: "解释器内存减少",
+        26: "解释器资源添加",
+        27: "解释器资源删除",
+        28: "解释器资源可用",
+    }.get(value, f"打印机告警 {value}" if value is not None else "")
 
 
 def oid_suffix(oid: tuple[int, ...], base: tuple[int, ...]) -> str:
