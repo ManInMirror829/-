@@ -49,7 +49,7 @@ function likelyModel(printer) {
     printer.hostname,
     ...(printer.supplies || []).map(s => s.name)
   ].join(" "));
-  const match = text.match(/\b(?:DCP|MFC|HL|ADS|PT|QL|TD|MFC-J|LaserJet|OfficeJet|DeskJet|ENVY|PIXMA|LBP|MF|MFC|ET|L|WF|SC|P|M)\s*[-A-Z0-9]{3,}\b/i);
+  const match = text.match(/\b(?:e-STUDIO|DCP|MFC|HL|ADS|PT|QL|TD|MFC-J|LaserJet|OfficeJet|DeskJet|ENVY|PIXMA|LBP|MF|MFC|ET|L|WF|SC|P|M)\s*[-A-Z0-9]{3,}\b/i);
   return cleanText(match ? match[0] : printer.model || printer.description || "");
 }
 
@@ -92,6 +92,13 @@ function driverSupportUrl(printer) {
   }
   if (brand.includes("pantum") || brand.includes("奔图")) {
     return "https://www.pantum.cn/support/download/";
+  }
+  if (brand.includes("toshiba") || brand.includes("东芝") || model.toLowerCase().includes("e-studio")) {
+    if (/e-STUDIO\s*5015AC/i.test(model)) {
+      return "https://www.toshibatec.co.jp/support/download/es2515AC-5015AC/";
+    }
+    const toshibaQuery = encodeURIComponent(model || "e-STUDIO");
+    return `https://www.toshibatec.eu/support/drivers/SearchDriver?searchString=${toshibaQuery}`;
   }
   return `https://cn.bing.com/search?q=${query}%20%E5%AE%98%E7%BD%91%20%E9%A9%B1%E5%8A%A8%E4%B8%8B%E8%BD%BD`;
 }
